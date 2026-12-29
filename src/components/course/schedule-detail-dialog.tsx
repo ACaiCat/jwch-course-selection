@@ -67,6 +67,27 @@ export function ScheduleDetailDialog({
             <dt className="w-12 shrink-0 text-muted-foreground">周数</dt>
             <dd className="tabular-nums text-foreground">{schedule.weekDisplay}</dd>
           </div>
+          {(schedule.status || schedule.points) && (
+            <div className="flex gap-3 px-3.5 py-2.5">
+              <dt className="w-12 shrink-0 text-muted-foreground">状态</dt>
+              <dd className="flex items-center gap-2 tabular-nums">
+                {schedule.status && (
+                  <span
+                    className={
+                      schedule.status.includes('中选')
+                        ? 'font-medium text-emerald-600 dark:text-emerald-400'
+                        : schedule.status.includes('预选')
+                          ? 'font-medium text-primary'
+                          : 'text-foreground'
+                    }
+                  >
+                    {schedule.status}
+                  </span>
+                )}
+                {schedule.points && <span className="text-foreground">{schedule.points} 分</span>}
+              </dd>
+            </div>
+          )}
           {schedule.limit !== undefined && schedule.limit !== null && schedule.limit > 0 && (
             <div className="flex gap-3 px-3.5 py-2.5">
               <dt className="w-12 shrink-0 text-muted-foreground">限选</dt>

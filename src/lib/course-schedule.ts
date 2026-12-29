@@ -199,6 +199,8 @@ export function offeringsToEntries(
         syllabus: off.syllabus,
         lessonplan: off.lessonplan,
         offeringCode: off.offeringCode,
+        status: off.status,
+        points: off.points,
         limit: off.limit,
         startClass: rule.startClass,
         endClass: Math.min(11, rule.endClass),

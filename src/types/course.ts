@@ -133,6 +133,8 @@ export interface TimetableEntry {
   lessonplan?: string;
   examType?: string;
   offeringCode?: string;
+  status?: string;
+  points?: string;
   limit?: number | null;
   startClass: number;
   endClass: number;

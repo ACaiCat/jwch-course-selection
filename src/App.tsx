@@ -45,10 +45,23 @@ function getSelectionStorageKey(studentId: string, semester: string) {
   return `jwch_helper_selection_${studentId}_${semester}`;
 }
 
-function loadSavedSelection(studentId: string, semester: string, validIds?: Set<string>): string[] {
+function getPreselectedIds(offerings: SelectionOffering[]): string[] {
+  return offerings
+    .filter((o) => o.status.includes('预选') || o.status.includes('中选'))
+    .map((o) => o.id);
+}
+
+function loadSavedSelection(
+  studentId: string,
+  semester: string,
+  validIds?: Set<string>,
+  defaultIds: string[] = [],
+): string[] {
   const key = getSelectionStorageKey(studentId, semester);
   const saved = safeGetJson<unknown>(key, null);
-  const ids = Array.isArray(saved) ? saved.filter((x): x is string => typeof x === 'string') : [];
+  const ids = Array.isArray(saved)
+    ? saved.filter((x): x is string => typeof x === 'string')
+    : defaultIds;
   return validIds ? ids.filter((id) => validIds.has(id)) : ids;
 }
 
@@ -94,6 +107,11 @@ export function App() {
   const undoTimerRef = useRef<number | null>(null);
   const tipTimerRef = useRef<number | null>(null);
   const loadedLiveRef = useRef<{ studentId: string; semester: string } | null>(null);
+  const selectedIdsRef = useRef<string[]>([]);
+
+  useEffect(() => {
+    selectedIdsRef.current = selectedIds;
+  }, [selectedIds]);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', isDark);
@@ -160,10 +178,9 @@ export function App() {
   );
 
   const syncLiveData = useCallback(
-    async (sid: string, options: { preserveCurrentSelection?: boolean } = {}) => {
-      const { preserveCurrentSelection = false } = options;
-      const canPreserveInitially =
-        preserveCurrentSelection && loadedLiveRef.current?.studentId === sid;
+    async (sid: string, options: { applyPreselected?: boolean } = {}) => {
+      const { applyPreselected = false } = options;
+      const canKeepReady = applyPreselected && loadedLiveRef.current?.studentId === sid;
       const seq = ++syncSeqRef.current;
       abortRef.current?.abort();
       const controller = new AbortController();
@@ -171,7 +188,7 @@ export function App() {
 
       setSyncing(true);
       setSyncError('');
-      if (!canPreserveInitially) setSelectionReady(false);
+      if (!canKeepReady) setSelectionReady(false);
 
       try {
         const res = await fetch(apiUrl('/api/jwch/selection'), { signal: controller.signal });
@@ -192,18 +209,32 @@ export function App() {
 
         const sem = selRes.data.semester || DEFAULT_SEMESTER;
         const validIds = new Set(selRes.data.offerings.map((o) => o.id));
-        const shouldPreserve =
-          preserveCurrentSelection &&
-          loadedLiveRef.current?.studentId === sid &&
-          loadedLiveRef.current?.semester === sem;
+        const preselectedIds = getPreselectedIds(selRes.data.offerings);
 
         loadedLiveRef.current = { studentId: sid, semester: sem };
         setSelectionData(selRes.data);
         setActiveSemester(sem);
-        if (shouldPreserve) {
-          setSelectedIds((prev) => prev.filter((id) => validIds.has(id)));
+        setHoveredOffering(null);
+
+        if (applyPreselected) {
+          setUndoSnapshot(selectedIdsRef.current);
+          if (undoTimerRef.current !== null) window.clearTimeout(undoTimerRef.current);
+          undoTimerRef.current = window.setTimeout(() => {
+            setUndoSnapshot(null);
+            undoTimerRef.current = null;
+          }, 6000);
+          setSelectedIds(preselectedIds);
+          setToggleTip(
+            preselectedIds.length > 0 ? `已同步 ${preselectedIds.length} 门预选课程` : '当前暂无预选课程',
+          );
+          if (tipTimerRef.current !== null) window.clearTimeout(tipTimerRef.current);
+          tipTimerRef.current = window.setTimeout(() => {
+            setToggleTip('');
+            tipTimerRef.current = null;
+          }, 2000);
         } else {
-          setSelectedIds(loadSavedSelection(sid, sem, validIds));
+          // First time entering (no saved localStorage entry) defaults to current JWCH preselected courses
+          setSelectedIds(loadSavedSelection(sid, sem, validIds, preselectedIds));
           clearUndo();
         }
         setSelectionReady(true);
@@ -211,7 +242,7 @@ export function App() {
         if (err instanceof DOMException && err.name === 'AbortError') return;
         if (seq !== syncSeqRef.current) return;
         setSyncError(err instanceof Error ? err.message : '同步教务处数据失败');
-        if (canPreserveInitially) setSelectionReady(true);
+        if (canKeepReady) setSelectionReady(true);
       } finally {
         if (seq === syncSeqRef.current) setSyncing(false);
       }
@@ -437,6 +468,23 @@ export function App() {
 
             {studentId && (
               <>
+                {selectionData && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => void syncLiveData(studentId, { applyPreselected: true })}
+                    disabled={syncing}
+                    title="拉取并用教务处当前预选课程覆盖"
+                    className="h-8 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+                  >
+                    {syncing ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <RefreshCw className="h-3.5 w-3.5" />
+                    )}
+                    <span>同步预选</span>
+                  </Button>
+                )}
                 <span className="hidden text-xs text-muted-foreground sm:inline">
                   {profile?.name || studentId}
                 </span>

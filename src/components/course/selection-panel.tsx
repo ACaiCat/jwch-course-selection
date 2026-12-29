@@ -31,6 +31,20 @@ interface CourseGroup {
   hours: number | null;
   offerings: SelectionOffering[];
   selectedOffering: SelectionOffering | null;
+  bidOffering: SelectionOffering | null;
+}
+
+function getBidStatusColor(status: string): string {
+  if (status.includes('中选')) return 'text-emerald-600 dark:text-emerald-400';
+  if (status.includes('预选')) return 'text-primary';
+  return 'text-muted-foreground';
+}
+
+function formatBidText(status: string, points: string): string {
+  const parts: string[] = [];
+  if (status) parts.push(status);
+  if (points) parts.push(`${points}分`);
+  return parts.join(' ');
 }
 
 export function SelectionPanel({
@@ -59,7 +73,7 @@ export function SelectionPanel({
     }
   }, [courseTypes, selectedType]);
 
-  // Compute group-level selected offering from FULL unfiltered offerings so search never hides selected status
+  // Compute group-level selected offering and JWCH preselected/bid offering from FULL unfiltered offerings
   const selectedByGroupKey = useMemo(() => {
     const map = new Map<string, SelectionOffering>();
     for (const off of offerings) {
@@ -69,6 +83,19 @@ export function SelectionPanel({
     }
     return map;
   }, [offerings, selectedIds]);
+
+  const bidByGroupKey = useMemo(() => {
+    const map = new Map<string, SelectionOffering>();
+    for (const off of offerings) {
+      if (!off.status && !off.points) continue;
+      const key = getCourseGroupKey(off);
+      const prev = map.get(key);
+      if (!prev || (off.status.includes('中选') && !prev.status.includes('中选'))) {
+        map.set(key, off);
+      }
+    }
+    return map;
+  }, [offerings]);
 
   const conflictMap = useMemo(() => {
     const map = new Map<string, ReturnType<typeof findConflictsForOffering>>();
@@ -112,6 +139,7 @@ export function SelectionPanel({
         hours: list[0].hours,
         offerings: list,
         selectedOffering: selectedOff,
+        bidOffering: bidByGroupKey.get(key) ?? null,
       });
     }
 
@@ -121,7 +149,7 @@ export function SelectionPanel({
       if (rDiff !== 0) return rDiff;
       return a.name.localeCompare(b.name, 'zh-CN');
     });
-  }, [offerings, query, selectedType, onlyNoConflict, onlyUnselected, selectedIds, conflictMap, selectedByGroupKey]);
+  }, [offerings, query, selectedType, onlyNoConflict, onlyUnselected, selectedIds, conflictMap, selectedByGroupKey, bidByGroupKey]);
 
   const isExpanded = (key: string, hasSelected: boolean) => {
     if (query.trim()) return true;
@@ -237,7 +265,19 @@ export function SelectionPanel({
                         </span>
                       </div>
                       <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                        <span className={cn(isRequired && 'text-foreground/70')}>{group.courseType}</span>
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span className={cn('truncate', isRequired && 'text-foreground/70')}>{group.courseType}</span>
+                          {group.bidOffering && (
+                            <span
+                              className={cn(
+                                'shrink-0 font-medium tabular-nums',
+                                getBidStatusColor(group.bidOffering.status),
+                              )}
+                            >
+                              {formatBidText(group.bidOffering.status, group.bidOffering.points)}
+                            </span>
+                          )}
+                        </div>
                         <div className="flex shrink-0 items-center gap-2.5 tabular-nums">
                           <span>{group.credits} 学分</span>
                           {group.hours ? <span>{group.hours} 学时</span> : null}
@@ -293,8 +333,20 @@ export function SelectionPanel({
                           >
                             <div className="flex items-center justify-between gap-3">
                               <div className="min-w-0 flex-1 space-y-1.5">
-                                <div className="text-[13px] font-semibold leading-none text-foreground">
-                                  {off.teacher || '待定'}
+                                <div className="flex flex-wrap items-baseline gap-2 leading-none">
+                                  <span className="text-[13px] font-semibold text-foreground">
+                                    {off.teacher || '待定'}
+                                  </span>
+                                  {(off.status || off.points) && (
+                                    <span
+                                      className={cn(
+                                        'text-[11px] font-medium tabular-nums',
+                                        getBidStatusColor(off.status),
+                                      )}
+                                    >
+                                      {formatBidText(off.status, off.points)}
+                                    </span>
+                                  )}
                                 </div>
 
                                 <div className="space-y-1 pt-0.5 text-[11.5px] tabular-nums text-muted-foreground">
