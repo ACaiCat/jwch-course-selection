@@ -1,6 +1,4 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
 
 export interface ScheduleRule {
   location: string;
@@ -110,18 +108,10 @@ export interface SelectionPageResult {
 }
 
 export interface JwchSession {
-  sid: string;
   studentId: string;
   identifier: string;
   cookies: Map<string, string>;
   profile?: StudentProfile;
-  createdAt: number;
-  lastActiveAt: number;
-}
-
-interface CaptchaTicket {
-  cookies: Map<string, string>;
-  createdAt: number;
 }
 
 const JWCH_PREFIX = 'https://jwcjwxt2.fzu.edu.cn:81';
@@ -138,63 +128,96 @@ const AUTO_CAPTCHA_V1 = 'https://fzuhelper.west2.online/api/v1/user/validate-cod
 const AUTO_CAPTCHA_LEGACY = 'https://statistics.fzuhelper.w2fzu.com/api/login/validateCode?validateCode';
 
 const SESSION_TTL = 1000 * 60 * 60 * 24 * 7; // 7d
-const CAPTCHA_TTL = 1000 * 60 * 5; // 5m
-const SESSION_FILE = path.resolve(process.cwd(), '.jwch-sessions.json');
+const COOKIE_VERSION = 'v1';
+const MAX_COOKIE_VALUE_LEN = 3800;
+const EPHEMERAL_SESSION_KEY = crypto.randomBytes(32);
 
-interface PersistedSession {
-  sid: string;
-  studentId: string;
-  identifier: string;
-  cookies: [string, string][];
-  profile?: StudentProfile;
-  createdAt: number;
-  lastActiveAt: number;
+interface StatelessSessionPayload {
+  u: string; // studentId
+  i: string; // JWCH identifier
+  c: [string, string][]; // JWCH session cookies
+  n?: string; // display name (only field used by frontend)
+  e: number; // expiresAt ms
 }
 
-function loadSessionsFromDisk(): Map<string, JwchSession> {
-  const map = new Map<string, JwchSession>();
+function getSessionKey(): Buffer {
+  const secret = process.env.SESSION_SECRET;
+  if (secret) {
+    return crypto.createHash('sha256').update(secret).digest();
+  }
+  return EPHEMERAL_SESSION_KEY;
+}
+
+export function encodeSessionCookie(session: JwchSession): string {
+  const payload: StatelessSessionPayload = {
+    u: session.studentId,
+    i: session.identifier,
+    c: Array.from(session.cookies.entries()),
+    ...(session.profile?.name ? { n: session.profile.name } : {}),
+    e: Date.now() + SESSION_TTL,
+  };
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', getSessionKey(), iv);
+  const plaintext = Buffer.from(JSON.stringify(payload), 'utf8');
+  const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+  const authTag = cipher.getAuthTag();
+  const token = `${COOKIE_VERSION}.${Buffer.concat([iv, authTag, ciphertext]).toString('base64url')}`;
+  if (token.length > MAX_COOKIE_VALUE_LEN) {
+    throw new Error('会话凭据过大，无法保存到浏览器 Cookie');
+  }
+  return token;
+}
+
+export function decodeSessionCookie(raw: string | undefined): JwchSession | null {
+  if (!raw || !raw.startsWith(`${COOKIE_VERSION}.`)) return null;
   try {
-    if (!fs.existsSync(SESSION_FILE)) return map;
-    const raw = JSON.parse(fs.readFileSync(SESSION_FILE, 'utf8')) as PersistedSession[];
-    if (!Array.isArray(raw)) return map;
-    const now = Date.now();
-    for (const item of raw) {
-      if (!item?.sid || !item?.identifier || now - item.lastActiveAt > SESSION_TTL) continue;
-      map.set(item.sid, {
-        sid: item.sid,
-        studentId: item.studentId,
-        identifier: item.identifier,
-        cookies: new Map(item.cookies),
-        profile: item.profile,
-        createdAt: item.createdAt,
-        lastActiveAt: item.lastActiveAt,
-      });
+    const packed = Buffer.from(raw.slice(COOKIE_VERSION.length + 1), 'base64url');
+    if (packed.length <= 28) return null;
+    const iv = packed.subarray(0, 12);
+    const authTag = packed.subarray(12, 28);
+    const ciphertext = packed.subarray(28);
+    const decipher = crypto.createDecipheriv('aes-256-gcm', getSessionKey(), iv);
+    decipher.setAuthTag(authTag);
+    const plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
+    const payload = JSON.parse(plaintext) as Partial<StatelessSessionPayload>;
+    if (
+      typeof payload.u !== 'string' ||
+      !payload.u ||
+      typeof payload.i !== 'string' ||
+      !payload.i ||
+      !Array.isArray(payload.c) ||
+      payload.c.length === 0 ||
+      typeof payload.e !== 'number' ||
+      Date.now() > payload.e
+    ) {
+      return null;
     }
+    const cookies = new Map<string, string>();
+    for (const pair of payload.c) {
+      if (Array.isArray(pair) && typeof pair[0] === 'string' && typeof pair[1] === 'string') {
+        cookies.set(pair[0], pair[1]);
+      }
+    }
+    if (cookies.size === 0) return null;
+    return {
+      studentId: payload.u,
+      identifier: payload.i,
+      cookies,
+      profile: payload.n
+        ? {
+            studentId: payload.u,
+            name: String(payload.n),
+            college: '',
+            major: '',
+            grade: '',
+            sex: '',
+          }
+        : undefined,
+    };
   } catch {
-    // ignore corrupt cache file
-  }
-  return map;
-}
-
-function saveSessionsToDisk() {
-  try {
-    const data: PersistedSession[] = Array.from(sessions.values()).map((s) => ({
-      sid: s.sid,
-      studentId: s.studentId,
-      identifier: s.identifier,
-      cookies: Array.from(s.cookies.entries()),
-      profile: s.profile,
-      createdAt: s.createdAt,
-      lastActiveAt: s.lastActiveAt,
-    }));
-    fs.writeFileSync(SESSION_FILE, JSON.stringify(data), { encoding: 'utf8', mode: 0o600 });
-  } catch {
-    // ignore disk write error
+    return null;
   }
 }
-
-const sessions = loadSessionsFromDisk();
-const pendingCaptchas = new Map<string, CaptchaTicket>();
 
 function md5_16(str: string): string {
   return crypto.createHash('md5').update(str).digest('hex').slice(8, 24);
@@ -222,21 +245,6 @@ function updateCookies(jar: Map<string, string>, headers: Headers) {
 
 function cookieHeader(jar: Map<string, string>): string {
   return Array.from(jar, ([k, v]) => `${k}=${v}`).join('; ');
-}
-
-function cleanupExpired() {
-  const now = Date.now();
-  let changed = false;
-  for (const [k, s] of sessions) {
-    if (now - s.lastActiveAt > SESSION_TTL) {
-      sessions.delete(k);
-      changed = true;
-    }
-  }
-  if (changed) saveSessionsToDisk();
-  for (const [k, c] of pendingCaptchas) {
-    if (now - c.createdAt > CAPTCHA_TTL) pendingCaptchas.delete(k);
-  }
 }
 
 function decodeHtmlEntities(str: string): string {
@@ -547,62 +555,30 @@ async function recognizeCaptcha(base64Image: string): Promise<string> {
   return '';
 }
 
-export async function fetchCaptcha(): Promise<{ captchaToken: string; imageDataUrl: string }> {
-  cleanupExpired();
-  const cookies = new Map<string, string>();
-  const res = await fetch('https://jwcjwxt2.fzu.edu.cn:82/plus/verifycode.asp', {
-    headers: LOGIN_BASE_HEADERS,
-    signal: AbortSignal.timeout(10000),
-  });
-  if (!res.ok) throw new Error('获取教务处验证码失败');
-  updateCookies(cookies, res.headers);
-  const buf = Buffer.from(await res.arrayBuffer());
-  const contentType = res.headers.get('content-type') || 'image/jpeg';
-  const token = crypto.randomBytes(16).toString('hex');
-  pendingCaptchas.set(token, { cookies, createdAt: Date.now() });
-  return {
-    captchaToken: token,
-    imageDataUrl: `data:${contentType};base64,${buf.toString('base64')}`,
-  };
-}
-
 export async function loginJwch(params: {
   studentId: string;
   password: string;
-  captcha?: string;
-  captchaToken?: string;
 }): Promise<JwchSession> {
-  cleanupExpired();
-  const { studentId, password, captcha, captchaToken } = params;
+  const { studentId, password } = params;
   if (!studentId.trim() || !password) {
     throw new Error('请输入学号和密码');
   }
 
-  const maxAttempts = captcha ? 1 : 3;
+  const maxAttempts = 3;
   let lastError = '登录失败';
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     const cookies = new Map<string, string>();
-    let verifyCode = captcha?.trim() || '';
-
-    if (attempt === 0 && captchaToken && pendingCaptchas.has(captchaToken)) {
-      const saved = pendingCaptchas.get(captchaToken)!;
-      for (const [k, v] of saved.cookies) cookies.set(k, v);
-      pendingCaptchas.delete(captchaToken);
-    }
-
+    const capRes = await fetch('https://jwcjwxt2.fzu.edu.cn:82/plus/verifycode.asp', {
+      headers: LOGIN_BASE_HEADERS,
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!capRes.ok) throw new Error('获取验证码失败，请检查网络连接');
+    updateCookies(cookies, capRes.headers);
+    const capBuf = Buffer.from(await capRes.arrayBuffer());
+    const verifyCode = await recognizeCaptcha(capBuf.toString('base64'));
     if (!verifyCode) {
-      const capRes = await fetch('https://jwcjwxt2.fzu.edu.cn:82/plus/verifycode.asp', {
-        headers: LOGIN_BASE_HEADERS,
-        signal: AbortSignal.timeout(10000),
-      });
-      if (!capRes.ok) throw new Error('获取验证码失败，请检查网络连接');
-      updateCookies(cookies, capRes.headers);
-      const capBuf = Buffer.from(await capRes.arrayBuffer());
-      verifyCode = await recognizeCaptcha(capBuf.toString('base64'));
-      if (!verifyCode) {
-        throw new Error('自动识别验证码失败，请手动输入验证码登录');
-      }
+      throw new Error('自动识别验证码失败，请重试');
     }
 
     const loginRes = await fetch('https://jwcjwxt2.fzu.edu.cn:82/logincheck.asp', {
@@ -628,7 +604,7 @@ export async function loginJwch(params: {
       const alertMsg = body.match(/alert\(['"]([^'"]+)['"]\)/)?.[1] || '学号、密码或验证码错误';
       lastError = alertMsg;
       // Retry only when auto captcha failed
-      if (!captcha && alertMsg.includes('验证码')) continue;
+      if (alertMsg.includes('验证码')) continue;
       throw new Error(alertMsg);
     }
 
@@ -678,14 +654,10 @@ export async function loginJwch(params: {
     }
     const identifier = decodeURIComponent(identifierMatch[1]);
 
-    const sid = crypto.randomBytes(24).toString('hex');
     const session: JwchSession = {
-      sid,
       studentId: studentId.trim(),
       identifier,
       cookies,
-      createdAt: Date.now(),
-      lastActiveAt: Date.now(),
     };
 
     const profile = await fetchStudentProfile(session);
@@ -694,29 +666,10 @@ export async function loginJwch(params: {
     }
     session.profile = profile;
 
-    sessions.set(sid, session);
-    saveSessionsToDisk();
     return session;
   }
 
   throw new Error(lastError);
-}
-
-export function getSession(sid: string | undefined): JwchSession | null {
-  cleanupExpired();
-  if (!sid) return null;
-  const session = sessions.get(sid) || null;
-  if (session) {
-    session.lastActiveAt = Date.now();
-    saveSessionsToDisk();
-  }
-  return session;
-}
-
-export function deleteSession(sid: string | undefined): void {
-  if (sid && sessions.delete(sid)) {
-    saveSessionsToDisk();
-  }
 }
 
 async function fetchJwchHtml(session: JwchSession, url: string, formData?: Record<string, string>): Promise<string> {

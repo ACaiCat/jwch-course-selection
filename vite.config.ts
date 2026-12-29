@@ -3,12 +3,11 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import {
-  deleteSession,
-  fetchCaptcha,
+  decodeSessionCookie,
+  encodeSessionCookie,
   fetchEnrolledCourses,
   fetchLocateDate,
   fetchSelectionData,
-  getSession,
   loginJwch,
 } from './server/jwch-client';
 
@@ -64,22 +63,15 @@ function jwchApiPlugin(): Plugin {
             return sendJson(res, 200, { ok: true, data });
           }
 
-          if (url.pathname === '/api/jwch/captcha' && req.method === 'GET') {
-            const data = await fetchCaptcha();
-            return sendJson(res, 200, { ok: true, data });
-          }
-
           if (url.pathname === '/api/jwch/login' && req.method === 'POST') {
             const body = await readJsonBody(req);
             const session = await loginJwch({
               studentId: String(body.studentId || ''),
               password: String(body.password || ''),
-              captcha: body.captcha ? String(body.captcha) : undefined,
-              captchaToken: body.captchaToken ? String(body.captchaToken) : undefined,
             });
             res.setHeader(
               'Set-Cookie',
-              `${SESSION_COOKIE}=${encodeURIComponent(session.sid)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800`,
+              `${SESSION_COOKIE}=${encodeURIComponent(encodeSessionCookie(session))}; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800`,
             );
             return sendJson(res, 200, {
               ok: true,
@@ -91,13 +83,12 @@ function jwchApiPlugin(): Plugin {
           }
 
           if (url.pathname === '/api/jwch/logout' && req.method === 'POST') {
-            deleteSession(sid);
             res.setHeader('Set-Cookie', `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
             return sendJson(res, 200, { ok: true });
           }
 
           if (url.pathname === '/api/jwch/session' && req.method === 'GET') {
-            const session = getSession(sid);
+            const session = decodeSessionCookie(sid);
             if (!session) return sendJson(res, 200, { ok: true, data: { loggedIn: false } });
             return sendJson(res, 200, {
               ok: true,
@@ -109,7 +100,7 @@ function jwchApiPlugin(): Plugin {
             });
           }
 
-          const session = getSession(sid);
+          const session = decodeSessionCookie(sid);
           if (!session) {
             return sendJson(res, 401, { ok: false, error: '未登录或会话已过期，请重新连接教务处' });
           }
@@ -129,7 +120,6 @@ function jwchApiPlugin(): Plugin {
         } catch (err) {
           const message = err instanceof Error ? err.message : '服务内部错误';
           if (message === 'SESSION_EXPIRED') {
-            deleteSession(sid);
             res.setHeader('Set-Cookie', `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
             return sendJson(res, 401, { ok: false, error: '教务处会话已过期，请重新登录' });
           }
@@ -149,8 +139,5 @@ export default defineConfig({
   },
   server: {
     port: 5173,
-    watch: {
-      ignored: ['**/.jwch-sessions.json'],
-    },
   },
 });

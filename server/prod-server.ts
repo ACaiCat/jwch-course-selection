@@ -2,12 +2,11 @@ import fs from 'node:fs';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import path from 'node:path';
 import {
-  deleteSession,
-  fetchCaptcha,
+  decodeSessionCookie,
+  encodeSessionCookie,
   fetchEnrolledCourses,
   fetchLocateDate,
   fetchSelectionData,
-  getSession,
   loginJwch,
 } from './jwch-client';
 
@@ -92,20 +91,13 @@ async function handleApi(req: IncomingMessage, res: ServerResponse, apiPath: str
       return sendJson(res, 200, { ok: true, data });
     }
 
-    if (apiPath === '/api/jwch/captcha' && req.method === 'GET') {
-      const data = await fetchCaptcha();
-      return sendJson(res, 200, { ok: true, data });
-    }
-
     if (apiPath === '/api/jwch/login' && req.method === 'POST') {
       const body = await readJsonBody(req);
       const session = await loginJwch({
         studentId: String(body.studentId || ''),
         password: String(body.password || ''),
-        captcha: body.captcha ? String(body.captcha) : undefined,
-        captchaToken: body.captchaToken ? String(body.captchaToken) : undefined,
       });
-      setSessionCookie(req, res, session.sid, 604800);
+      setSessionCookie(req, res, encodeSessionCookie(session), 604800);
       return sendJson(res, 200, {
         ok: true,
         data: { studentId: session.studentId, profile: session.profile ?? null },
@@ -113,13 +105,12 @@ async function handleApi(req: IncomingMessage, res: ServerResponse, apiPath: str
     }
 
     if (apiPath === '/api/jwch/logout' && req.method === 'POST') {
-      deleteSession(sid);
       setSessionCookie(req, res, '', 0);
       return sendJson(res, 200, { ok: true });
     }
 
     if (apiPath === '/api/jwch/session' && req.method === 'GET') {
-      const session = getSession(sid);
+      const session = decodeSessionCookie(sid);
       if (!session) return sendJson(res, 200, { ok: true, data: { loggedIn: false } });
       return sendJson(res, 200, {
         ok: true,
@@ -131,7 +122,7 @@ async function handleApi(req: IncomingMessage, res: ServerResponse, apiPath: str
       });
     }
 
-    const session = getSession(sid);
+    const session = decodeSessionCookie(sid);
     if (!session) {
       return sendJson(res, 401, { ok: false, error: '未登录或会话已过期，请重新登录教务处' });
     }
@@ -151,7 +142,6 @@ async function handleApi(req: IncomingMessage, res: ServerResponse, apiPath: str
   } catch (err) {
     const message = err instanceof Error ? err.message : '服务内部错误';
     if (message === 'SESSION_EXPIRED') {
-      deleteSession(sid);
       setSessionCookie(req, res, '', 0);
       return sendJson(res, 401, { ok: false, error: '教务处会话已过期，请重新登录' });
     }
