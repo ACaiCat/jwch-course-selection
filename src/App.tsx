@@ -18,6 +18,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { CourseTimetable } from '@/components/course/course-timetable';
 import { SelectionPanel } from '@/components/course/selection-panel';
 import { JwchLoginDialog, JwchLoginForm } from '@/components/course/jwch-login-dialog';
+import { PreviewNoticeDialog } from '@/components/course/preview-notice-dialog';
 import { SEMESTER_START_DATES, TOTAL_WEEKS } from '@/lib/constants';
 import {
   coursePalettes,
@@ -657,6 +658,7 @@ export function App() {
       </main>
 
       <JwchLoginDialog open={loginOpen} onOpenChange={setLoginOpen} onLoginSuccess={handleLoginSuccess} />
+      <PreviewNoticeDialog />
 
       {toggleTip && (
         <div className="pointer-events-none fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-full bg-foreground/90 px-3.5 py-1.5 text-xs font-medium text-background shadow-lg animate-in fade-in duration-150">
