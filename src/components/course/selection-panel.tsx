@@ -219,6 +219,10 @@ export function SelectionPanel({
       };
       const rDiff = reqRank(a.courseType) - reqRank(b.courseType);
       if (rDiff !== 0) return rDiff;
+      const tDiff = a.courseType.localeCompare(b.courseType, 'zh-CN');
+      if (tDiff !== 0) return tDiff;
+      const cDiff = (b.credits || 0) - (a.credits || 0);
+      if (cDiff !== 0) return cDiff;
       return a.name.localeCompare(b.name, 'zh-CN');
     });
   }, [offerings, query, selectedType, onlyNoConflict, onlyUnselected, selectedIds, conflictMap, selectedByGroupKey, bidByGroupKey]);

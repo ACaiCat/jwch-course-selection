@@ -126,6 +126,12 @@ function sortOfferings(offerings: SelectionOffering[]): SelectionOffering[] {
     if (aWon !== bWon) return aWon - bWon;
     const rDiff = reqRank(a.courseType) - reqRank(b.courseType);
     if (rDiff !== 0) return rDiff;
+    const typeA = isMergedCourseType(a.courseType) ? '通识必修' : a.courseType;
+    const typeB = isMergedCourseType(b.courseType) ? '通识必修' : b.courseType;
+    const tDiff = typeA.localeCompare(typeB, 'zh-CN');
+    if (tDiff !== 0) return tDiff;
+    const cDiff = (b.credits || 0) - (a.credits || 0);
+    if (cDiff !== 0) return cDiff;
     return a.name.localeCompare(b.name, 'zh-CN');
   });
 }
