@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ChevronLeft,
+  ChevronRight,
   Loader2,
   LogOut,
   Moon,
@@ -141,15 +143,22 @@ export function App() {
     };
   }, []);
 
-  const handleToggleNonCurrentWeek = useCallback((checked: boolean) => {
-    setShowNonCurrentWeek(checked);
-    setToggleTip(checked ? '已显示非本周课程' : '已隐藏非本周课程');
+  const showTip = useCallback((message: string, durationMs = 1800) => {
+    setToggleTip(message);
     if (tipTimerRef.current !== null) window.clearTimeout(tipTimerRef.current);
     tipTimerRef.current = window.setTimeout(() => {
       setToggleTip('');
       tipTimerRef.current = null;
-    }, 1800);
+    }, durationMs);
   }, []);
+
+  const handleToggleNonCurrentWeek = useCallback(
+    (checked: boolean) => {
+      setShowNonCurrentWeek(checked);
+      showTip(checked ? '已显示非本周课程' : '已隐藏非本周课程');
+    },
+    [showTip],
+  );
 
   const clearUndo = useCallback(() => {
     setUndoSnapshot(null);
@@ -301,6 +310,10 @@ export function App() {
     () => allOfferings.filter((o) => selectedIdSet.has(o.id)),
     [allOfferings, selectedIdSet],
   );
+  const localSelectedOfferings = useMemo(() => {
+    const localSet = new Set(selectedIds);
+    return allOfferings.filter((o) => localSet.has(o.id));
+  }, [allOfferings, selectedIds]);
 
   const totalCredits = useMemo(
     () => selectedOfferings.reduce((s, o) => s + (o.credits || 0), 0),
@@ -551,11 +564,15 @@ export function App() {
                 <SelectionPanel
                   offerings={allOfferings}
                   selectedOfferings={selectedOfferings}
+                  exportOfferings={localSelectedOfferings}
                   selectedIds={selectedIdSet}
                   lockedIds={lockedIds}
                   previewOfferingId={hoveredOffering?.id ?? null}
+                  isDark={isDark}
+                  semester={activeSemester}
                   onToggleOffering={handleToggleOffering}
                   onHoverOffering={setHoveredOffering}
+                  onNotify={showTip}
                 />
               </div>
 
@@ -580,22 +597,46 @@ export function App() {
                     )}
                   </div>
 
-                  <Select value={String(week)} onValueChange={(v) => setWeek(Number(v))}>
-                    <SelectTrigger
-                      aria-label="选择周数"
-                      className="h-8 w-auto gap-1.5 rounded-lg border-0 bg-transparent px-2.5 text-[15px] font-medium tabular-nums text-foreground shadow-none transition-colors hover:bg-accent/70 focus:ring-0 focus:ring-offset-0 [&>svg]:hidden"
+                  <div className="flex items-center justify-center gap-0.5">
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      disabled={week <= 1}
+                      onClick={() => setWeek((w) => Math.max(1, w - 1))}
+                      aria-label="上一周"
+                      title="上一周"
+                      className="hidden h-7 w-7 rounded-lg text-muted-foreground hover:text-foreground disabled:opacity-30 lg:inline-flex"
                     >
-                      <SelectValue />
-                      <span className="inline-block translate-y-[1px] border-x-[4px] border-t-[5px] border-x-transparent border-t-foreground/80" />
-                    </SelectTrigger>
-                    <SelectContent align="center">
-                      {Array.from({ length: maxWeek }, (_, i) => i + 1).map((w) => (
-                        <SelectItem key={w} value={String(w)}>
-                          第 {w} 周
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                      <ChevronLeft className="h-4 w-4" />
+                    </Button>
+                    <Select value={String(week)} onValueChange={(v) => setWeek(Number(v))}>
+                      <SelectTrigger
+                        aria-label="选择周数"
+                        className="h-8 w-auto gap-1.5 rounded-lg border-0 bg-transparent px-2.5 text-[15px] font-medium tabular-nums text-foreground shadow-none transition-colors hover:bg-accent/70 focus:ring-0 focus:ring-offset-0 [&>svg]:hidden"
+                      >
+                        <SelectValue />
+                        <span className="inline-block translate-y-[1px] border-x-[4px] border-t-[5px] border-x-transparent border-t-foreground/80" />
+                      </SelectTrigger>
+                      <SelectContent align="center">
+                        {Array.from({ length: maxWeek }, (_, i) => i + 1).map((w) => (
+                          <SelectItem key={w} value={String(w)}>
+                            第 {w} 周
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      disabled={week >= maxWeek}
+                      onClick={() => setWeek((w) => Math.min(maxWeek, w + 1))}
+                      aria-label="下一周"
+                      title="下一周"
+                      className="hidden h-7 w-7 rounded-lg text-muted-foreground hover:text-foreground disabled:opacity-30 lg:inline-flex"
+                    >
+                      <ChevronRight className="h-4 w-4" />
+                    </Button>
+                  </div>
 
                   <div className="flex items-center justify-end gap-1.5 sm:gap-3">
                     <div className="flex items-center gap-1 sm:gap-1.5">

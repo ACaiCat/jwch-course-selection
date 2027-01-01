@@ -75,7 +75,7 @@ export function ScheduleDetailDialog({
                   <span
                     className={
                       schedule.status.includes('中选')
-                        ? 'font-medium text-emerald-600 dark:text-emerald-400'
+                        ? 'font-medium text-red-600 dark:text-red-400'
                         : schedule.status.includes('预选')
                           ? 'font-medium text-primary'
                           : 'text-foreground'

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Search, ChevronRight, Plus, Check, ArrowLeftRight, X } from 'lucide-react';
+import { Search, ChevronRight, Plus, Check, ArrowLeftRight, X, Share2 } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { Label } from '@/components/ui/label';
@@ -9,24 +10,31 @@ import {
   findConflictsForOffering,
   formatWeekNumbersCompact,
   getCourseGroupKey,
+  isMergedCourseType,
 } from '@/lib/course-schedule';
+import { exportSelectionImage } from '@/lib/export-selection-image';
 import { cn } from '@/lib/utils';
 import type { SelectionOffering } from '@/types/course';
 
 interface SelectionPanelProps {
   offerings: SelectionOffering[];
   selectedOfferings: SelectionOffering[];
+  exportOfferings?: SelectionOffering[];
   selectedIds: Set<string>;
   lockedIds: Set<string>;
   previewOfferingId: string | null;
+  isDark?: boolean;
+  semester?: string;
   onToggleOffering: (offering: SelectionOffering, replaceIds?: string[]) => void;
   onHoverOffering: (offering: SelectionOffering | null) => void;
+  onNotify?: (message: string) => void;
 }
 
 interface CourseGroup {
   key: string;
   name: string;
   courseType: string;
+  isMerged: boolean;
   credits: number;
   hours: number | null;
   offerings: SelectionOffering[];
@@ -35,36 +43,87 @@ interface CourseGroup {
 }
 
 function getBidStatusColor(status: string): string {
-  if (status.includes('中选')) return 'text-emerald-600 dark:text-emerald-400';
+  if (status.includes('中选')) return 'text-red-600 dark:text-red-400';
   if (status.includes('预选')) return 'text-primary';
   return 'text-muted-foreground';
 }
 
-function formatBidText(status: string, points: string): string {
-  const parts: string[] = [];
-  if (status) parts.push(status);
-  if (points) parts.push(`${points}分`);
-  return parts.join(' ');
+function getLabelVisualUnits(text: string): number {
+  let units = 0;
+  for (const ch of text) {
+    units += ch.charCodeAt(0) <= 0x7f ? 0.58 : 1;
+  }
+  return units;
+}
+
+function renderBidStatus(status: string, points: string, size: 'sm' | 'xs' = 'sm') {
+  const numColor = getBidStatusColor(status);
+  return (
+    <span className="inline-flex shrink-0 items-baseline gap-0.5 tabular-nums text-muted-foreground">
+      {status && <span>{status}</span>}
+      {points && (
+        <>
+          <span className={cn('font-bold leading-none', size === 'sm' ? 'text-[13px]' : 'text-[12px]', numColor)}>
+            {points}
+          </span>
+          <span>分</span>
+        </>
+      )}
+    </span>
+  );
 }
 
 export function SelectionPanel({
   offerings,
   selectedOfferings,
+  exportOfferings,
   selectedIds,
   lockedIds,
   previewOfferingId,
+  isDark = false,
+  semester,
   onToggleOffering,
   onHoverOffering,
+  onNotify,
 }: SelectionPanelProps) {
   const [query, setQuery] = useState('');
   const [selectedType, setSelectedType] = useState<string>('全部');
   const [onlyNoConflict, setOnlyNoConflict] = useState(false);
   const [onlyUnselected, setOnlyUnselected] = useState(false);
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
+  const [exporting, setExporting] = useState(false);
+  const shareList = exportOfferings ?? selectedOfferings;
+
+  const handleExport = async () => {
+    if (exporting || shareList.length === 0) return;
+    setExporting(true);
+    try {
+      const ok = await exportSelectionImage({
+        offerings: shareList,
+        isDark,
+        semester,
+      });
+      onNotify?.(ok ? '已导出选课截图' : '导出失败，请重试');
+    } catch {
+      onNotify?.('导出失败，请重试');
+    } finally {
+      setExporting(false);
+    }
+  };
 
   const courseTypes = useMemo(() => {
     const types = Array.from(new Set(offerings.map((o) => o.courseType).filter(Boolean)));
     return ['全部', ...types];
+  }, [offerings]);
+
+  const typeBadgeWidthPx = useMemo(() => {
+    let maxUnits = 0;
+    for (const off of offerings) {
+      const label = isMergedCourseType(off.courseType) ? '通识必修' : off.courseType;
+      if (!label) continue;
+      maxUnits = Math.max(maxUnits, getLabelVisualUnits(label));
+    }
+    return maxUnits > 0 ? Math.ceil(Math.min(maxUnits, 8) * 10.5 + 16) : 0;
   }, [offerings]);
 
   useEffect(() => {
@@ -131,10 +190,13 @@ export function SelectionPanel({
     for (const [key, list] of map) {
       const selectedOff = selectedByGroupKey.get(key) ?? null;
       if (onlyUnselected && selectedOff) continue;
+      const isMerged = key.startsWith('type:');
+      const mergedLabel = isMerged ? key.slice('type:'.length).replace(/^通识必修-/, '') : '';
       result.push({
         key,
-        name: list[0].name,
-        courseType: list[0].courseType,
+        name: isMerged ? mergedLabel : list[0].name,
+        courseType: isMerged ? '通识必修' : list[0].courseType,
+        isMerged,
         credits: list[0].credits,
         hours: list[0].hours,
         offerings: list,
@@ -144,7 +206,17 @@ export function SelectionPanel({
     }
 
     return result.sort((a, b) => {
-      const reqRank = (t: string) => (t.includes('必修') ? 0 : t.includes('选修') ? 1 : 2);
+      const aWon = a.bidOffering?.status.includes('中选') ? 1 : 0;
+      const bWon = b.bidOffering?.status.includes('中选') ? 1 : 0;
+      if (aWon !== bWon) return aWon - bWon;
+      const reqRank = (t: string) => {
+        if (t.includes('学科必修')) return 0;
+        if (t.includes('必修')) return 1;
+        if (t.includes('专业选修')) return 2;
+        if (t.includes('选修')) return 3;
+        if (t.includes('跨学科')) return 4;
+        return 5;
+      };
       const rDiff = reqRank(a.courseType) - reqRank(b.courseType);
       if (rDiff !== 0) return rDiff;
       return a.name.localeCompare(b.name, 'zh-CN');
@@ -168,8 +240,19 @@ export function SelectionPanel({
     <div className="flex max-h-[68vh] min-h-[380px] flex-col overflow-hidden rounded-2xl border bg-card shadow-sm lg:h-full lg:max-h-none">
       {/* Search & filters */}
       <div className="space-y-3 border-b p-4">
-        <div className="flex items-baseline justify-between gap-2">
+        <div className="flex items-center justify-between gap-2">
           <h2 className="text-sm font-semibold tracking-tight">可选课程</h2>
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={exporting || shareList.length === 0}
+            onClick={() => void handleExport()}
+            title="分享选课截图"
+            className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+          >
+            <Share2 className="h-3.5 w-3.5" />
+            <span>分享</span>
+          </Button>
         </div>
 
         <div className="relative">
@@ -256,32 +339,47 @@ export function SelectionPanel({
                       <div className="flex items-center justify-between gap-2">
                         <span className="truncate text-[13px] font-semibold text-foreground">{group.name}</span>
                         <span
+                          title={hasSelected ? group.selectedOffering?.teacher || undefined : undefined}
                           className={cn(
-                            'shrink-0 text-xs',
+                            'max-w-[28%] shrink-0 truncate text-xs',
                             hasSelected ? 'font-medium text-primary' : 'text-muted-foreground/70',
                           )}
                         >
-                          {hasSelected ? group.selectedOffering?.teacher || '已选' : '未选'}
+                          {hasSelected
+                            ? group.selectedOffering?.teacher || group.selectedOffering?.name || '已选'
+                            : '未选'}
                         </span>
                       </div>
                       <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                        <div className="flex min-w-0 items-center gap-2">
-                          <span className={cn('truncate', isRequired && 'text-foreground/70')}>{group.courseType}</span>
-                          {group.bidOffering && (
+                        <div className="flex min-w-0 items-center gap-2 whitespace-nowrap tabular-nums">
+                          {group.courseType && (
                             <span
+                              style={typeBadgeWidthPx ? { width: typeBadgeWidthPx } : undefined}
                               className={cn(
-                                'shrink-0 font-medium tabular-nums',
-                                getBidStatusColor(group.bidOffering.status),
+                                'inline-flex shrink-0 items-center justify-center rounded-md px-2 py-0.5 text-[10.5px] font-medium leading-none',
+                                group.courseType.includes('学科必修')
+                                  ? 'bg-violet-500/15 text-violet-700 dark:bg-violet-400/20 dark:text-violet-300'
+                                  : group.courseType.includes('专业选修')
+                                    ? 'bg-violet-500/[0.07] text-violet-500 dark:bg-violet-400/10 dark:text-violet-300/80'
+                                    : isRequired
+                                      ? 'bg-primary/[0.08] text-primary'
+                                      : 'bg-muted text-muted-foreground',
                               )}
                             >
-                              {formatBidText(group.bidOffering.status, group.bidOffering.points)}
+                              {group.courseType}
                             </span>
                           )}
+                          <span>
+                            <span className="font-semibold text-foreground">{group.credits}</span> 学分
+                          </span>
+                          {group.hours ? (
+                            <span>
+                              <span className="font-semibold text-foreground">{group.hours}</span> 学时
+                            </span>
+                          ) : null}
                         </div>
-                        <div className="flex shrink-0 items-center gap-2.5 tabular-nums">
-                          <span>{group.credits} 学分</span>
-                          {group.hours ? <span>{group.hours} 学时</span> : null}
-                        </div>
+                        {group.bidOffering &&
+                          renderBidStatus(group.bidOffering.status, group.bidOffering.points, 'sm')}
                       </div>
                     </div>
                   </div>
@@ -334,17 +432,23 @@ export function SelectionPanel({
                             <div className="flex items-center justify-between gap-3">
                               <div className="min-w-0 flex-1 space-y-1.5">
                                 <div className="flex flex-wrap items-baseline gap-2 leading-none">
-                                  <span className="text-[13px] font-semibold text-foreground">
-                                    {off.teacher || '待定'}
-                                  </span>
+                                  {group.isMerged ? (
+                                    <>
+                                      <span className="text-[13px] font-semibold text-foreground">
+                                        {off.teacher || '待定'}
+                                      </span>
+                                      <span className="text-[11.5px] text-muted-foreground">
+                                        {off.name}
+                                      </span>
+                                    </>
+                                  ) : (
+                                    <span className="text-[13px] font-semibold text-foreground">
+                                      {off.teacher || '待定'}
+                                    </span>
+                                  )}
                                   {(off.status || off.points) && (
-                                    <span
-                                      className={cn(
-                                        'text-[11px] font-medium tabular-nums',
-                                        getBidStatusColor(off.status),
-                                      )}
-                                    >
-                                      {formatBidText(off.status, off.points)}
+                                    <span className="text-[11px]">
+                                      {renderBidStatus(off.status, off.points, 'xs')}
                                     </span>
                                   )}
                                 </div>

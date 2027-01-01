@@ -77,8 +77,21 @@ export const formatSingleRule = (rule: ScheduleRule): string => {
   return `${wk}周 周${['一', '二', '三', '四', '五', '六', '日'][rule.weekday - 1]} ${rule.startClass}-${rule.endClass}节${parity}`;
 };
 
-export const getCourseGroupKey = (offering: Pick<SelectionOffering, 'courseCode' | 'name'>): string =>
-  offering.courseCode?.trim() || offering.name;
+export const MERGED_ENGLISH_TOPIC_TYPE = '通识必修-英语专题';
+
+export const isMergedCourseType = (courseType?: string): boolean => {
+  const normalized = (courseType || '').replace(/\s+/g, '').replace(/[－–—]/g, '-');
+  return normalized === MERGED_ENGLISH_TOPIC_TYPE;
+};
+
+export const getCourseGroupKey = (
+  offering: Pick<SelectionOffering, 'courseCode' | 'name' | 'courseType'>,
+): string => {
+  if (isMergedCourseType(offering.courseType)) {
+    return `type:${MERGED_ENGLISH_TOPIC_TYPE}`;
+  }
+  return offering.courseCode?.trim() || offering.name;
+};
 
 // Single-section required courses (excluding topic-choice groups like 通识必修-英语专题) are locked as mandatory
 export const getLockedRequiredOfferingIds = (offerings: SelectionOffering[]): Set<string> => {
