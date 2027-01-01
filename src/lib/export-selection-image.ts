@@ -1,4 +1,3 @@
-import { DAYS } from '@/lib/constants';
 import { isMergedCourseType } from '@/lib/course-schedule';
 import type { SelectionOffering } from '@/types/course';
 
@@ -112,32 +111,6 @@ function truncateToWidth(ctx: CanvasRenderingContext2D, text: string, maxWidth: 
   return `${out}…`;
 }
 
-function formatScheduleLines(off: SelectionOffering): { text: string; warn?: boolean }[] {
-  if (off.scheduleRules.length === 0) {
-    if (off.hasUnparsedSchedule) {
-      return [{ text: off.rawScheduleRules || '时间未识别', warn: true }];
-    }
-    return [{ text: '无固定时段' }];
-  }
-  const lines: { text: string; warn?: boolean }[] = off.scheduleRules.map((rule) => {
-    const wk =
-      rule.startWeek === rule.endWeek
-        ? `${rule.startWeek}周`
-        : `${rule.startWeek}-${rule.endWeek}周`;
-    const parity = rule.single && rule.double ? '' : rule.single ? '(单)' : '(双)';
-    const parts = [
-      `周${DAYS[rule.weekday - 1]} ${rule.startClass}-${rule.endClass}节`,
-      `${wk}${parity}`,
-    ];
-    if (rule.location) parts.push(rule.location);
-    return { text: parts.join('  ') };
-  });
-  if (off.hasUnparsedSchedule) {
-    lines.push({ text: '部分时间未识别，请以教务处为准', warn: true });
-  }
-  return lines;
-}
-
 function sortOfferings(offerings: SelectionOffering[]): SelectionOffering[] {
   const reqRank = (t: string) => {
     if (t.includes('学科必修')) return 0;
@@ -158,7 +131,6 @@ function sortOfferings(offerings: SelectionOffering[]): SelectionOffering[] {
 }
 
 interface LayoutItem {
-  off: SelectionOffering;
   titleText: string;
   teacherText: string;
   typeText: string;
@@ -167,10 +139,7 @@ interface LayoutItem {
   statusColor: string;
   creditText: string;
   hoursText: string;
-  scheduleLines: { text: string; warn?: boolean }[];
   wrappedTitle: string[];
-  wrappedSchedule: { text: string; warn?: boolean }[];
-  wrappedRemark: string[];
   height: number;
 }
 
@@ -235,32 +204,13 @@ export async function exportSelectionImage(params: {
     mctx.font = `600 13.5px ${FONT_STACK}`;
     const wrappedTitle = wrapText(mctx, titleText, titleMaxW);
 
-    mctx.font = `400 11.5px ${FONT_STACK}`;
-    const rawSchedule = formatScheduleLines(off);
-    const wrappedSchedule: { text: string; warn?: boolean }[] = [];
-    for (const s of rawSchedule) {
-      for (const line of wrapText(mctx, s.text, innerW)) {
-        wrappedSchedule.push({ text: line, warn: s.warn });
-      }
-    }
-
-    mctx.font = `400 11px ${FONT_STACK}`;
-    const wrappedRemark = off.remark ? wrapText(mctx, off.remark, innerW) : [];
-
     let h = 14; // top padding
     h += wrappedTitle.length * 19;
     h += 8; // gap before meta
     h += 20; // uniform pill + credits/hours + status line
-    if (wrappedSchedule.length > 0) {
-      h += 7 + wrappedSchedule.length * 17;
-    }
-    if (wrappedRemark.length > 0) {
-      h += 5 + wrappedRemark.length * 16;
-    }
     h += 14; // bottom padding
 
     return {
-      off,
       titleText,
       teacherText,
       typeText,
@@ -269,10 +219,7 @@ export async function exportSelectionImage(params: {
       statusColor,
       creditText,
       hoursText,
-      scheduleLines: rawSchedule,
       wrappedTitle,
-      wrappedSchedule,
-      wrappedRemark,
       height: h,
     };
   });
@@ -418,32 +365,6 @@ export async function exportSelectionImage(params: {
     }
 
     ctx.textBaseline = 'top';
-    cy += 20;
-
-    // Schedule lines
-    if (item.wrappedSchedule.length > 0) {
-      cy += 7;
-      ctx.textAlign = 'left';
-      ctx.font = `400 11.5px ${FONT_STACK}`;
-      for (const s of item.wrappedSchedule) {
-        ctx.fillStyle = s.warn ? theme.amber : theme.muted;
-        ctx.fillText(s.text, leftX, cy);
-        cy += 17;
-      }
-    }
-
-    // Remark
-    if (item.wrappedRemark.length > 0) {
-      cy += 5;
-      ctx.textAlign = 'left';
-      ctx.font = `400 11px ${FONT_STACK}`;
-      ctx.fillStyle = theme.muted;
-      for (const line of item.wrappedRemark) {
-        ctx.fillText(line, leftX, cy);
-        cy += 16;
-      }
-    }
-
     y += item.height + listGap;
   }
 
